@@ -1,23 +1,21 @@
-CREATE OR REPLACE FUNCTION monitor_autovacuum_io() RETURNS TABLE(
-  relation_name TEXT,
-  heap_blks_vacuumed BIGINT,
-  heap_blks_total BIGINT,
-  vacuum_ratio NUMERIC
-) AS $$
+CREATE OR REPLACE FUNCTION autovacuum_io_monitor()
+RETURNS TABLE (relname text, heap_blks_read bigint, heap_blks_hit bigint, idx_blks_read bigint, idx_blks_hit bigint) AS $$
+DECLARE
+  record record;
 BEGIN
-  RETURN QUERY
-    SELECT
-      relname,
-      heap_blks_vacuumed,
-      heap_blks_total,
-      CASE
-        WHEN heap_blks_total > 0 THEN
-          round(100.0 * heap_blks_vacuumed / heap_blks_total, 2)
-        ELSE 0
-      END AS vacuum_ratio
-    FROM pg_stat_progress_vacuum
-    JOIN pg_class ON pg_class.oid = pg_stat_progress_vacuum.relid
-    WHERE command = 'VACUUM'
-    AND phase1 = 'Scanning heap';
+  FOR record IN
+    SELECT relname FROM pg_stat_all_tables WHERE schemaname='public' AND (relkind='r' OR relkind='i')
+  LOOP
+    RETURN QUERY
+      SELECT record.relname,
+             pg_prewarm.readdirect(heap.relfilenode, 0, heap.relpages),
+             pg_prewarm.readdirect(heap.relfilenode, 0, 0),
+             pg_prewarm.readdirect(index.relfilenode, 0, index.relpages),
+             pg_prewarm.readdirect(index.relfilenode, 0, 0)
+      FROM pg_class AS heap
+      JOIN pg_index ON pg_index.indrelid = heap.oid
+      JOIN pg_class AS index ON index.oid = pg_index.indexrelid
+      WHERE heap.relname = record.relname;
+  END LOOP;
 END;
 $$ LANGUAGE plpgsql;
